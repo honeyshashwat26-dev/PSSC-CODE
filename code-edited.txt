@@ -1,0 +1,164 @@
+
+#include <Servo.h>
+
+// ---------------- PIN CONFIGURATION ----------------
+
+const int TRIG_PIN = 5;
+const int ECHO_PIN = 6;
+const int MOISTURE_PIN = 4;
+const int SERVO_PIN = 7;
+
+// ---------------- SERVO ANGLES ----------------
+
+const int WET_ANGLE = 100;
+const int DRY_ANGLE = 0;
+const int IDLE_ANGLE = 50;
+
+// ---------------- SENSOR SETTINGS ----------------
+
+const int DETECTION_DISTANCE = 20;
+
+const unsigned long SENSOR_INTERVAL = 100;
+const unsigned long SERVO_WAIT = 1000;
+const unsigned long OBJECT_CLEAR_TIME = 500;
+
+// ---------------- VARIABLES ----------------
+
+Servo sortingServo;
+
+unsigned long lastSensorRead = 0;
+unsigned long objectDetectedAt = 0;
+unsigned long lastObjectSeen = 0;
+
+int moistureValue = HIGH;
+int currentAngle = IDLE_ANGLE;
+
+bool objectDetected = false;
+bool sortingStarted = false;
+bool sortingCompleted = false;
+
+// ---------------- ULTRASONIC FUNCTION ----------------
+
+float getDistance()
+{
+  digitalWrite(TRIG_PIN, LOW);
+  delayMicroseconds(2);
+
+  digitalWrite(TRIG_PIN, HIGH);
+  delayMicroseconds(10);
+
+  digitalWrite(TRIG_PIN, LOW);
+
+  unsigned long duration = pulseIn(ECHO_PIN, HIGH, 30000UL);
+
+  if (duration == 0)
+  {
+    return -1;
+  }
+
+  return duration * 0.0343 / 2.0;
+}
+
+// ---------------- SERVO FUNCTION ----------------
+
+void moveServo(int angle)
+{
+  if (currentAngle != angle)
+  {
+    sortingServo.write(angle);
+    currentAngle = angle;
+  }
+}
+
+// ---------------- SETUP ----------------
+
+void setup()
+{
+  Serial.begin(9600);
+
+  pinMode(TRIG_PIN, OUTPUT);
+  pinMode(ECHO_PIN, INPUT);
+  pinMode(MOISTURE_PIN, INPUT);
+
+  digitalWrite(TRIG_PIN, LOW);
+
+  sortingServo.attach(SERVO_PIN);
+  sortingServo.write(IDLE_ANGLE);
+
+  Serial.println("================================");
+  Serial.println(" AUTOMATIC WASTE SEGREGATION");
+  Serial.println(" SYSTEM STARTED");
+  Serial.println("================================");
+
+  delay(500);
+}
+
+// ---------------- MAIN LOOP ----------------
+
+void loop()
+{
+  unsigned long currentTime = millis();
+
+  if (currentTime - lastSensorRead >= SENSOR_INTERVAL)
+  {
+    lastSensorRead = currentTime;
+
+    float distance = getDistance();
+
+    Serial.print("Distance: ");
+    Serial.print(distance);
+    Serial.println(" cm");
+
+    // Detect object within 20 cm
+    if (distance > 0 && distance <= DETECTION_DISTANCE)
+    {
+      lastObjectSeen = currentTime;
+
+      if (!objectDetected)
+      {
+        objectDetected = true;
+        objectDetectedAt = currentTime;
+        sortingStarted = false;
+        sortingCompleted = false;
+      }
+
+      // Classify only once for each object
+      if (!sortingStarted && !sortingCompleted &&
+          currentTime - objectDetectedAt >= SERVO_WAIT)
+      {
+        moistureValue = digitalRead(MOISTURE_PIN);
+
+        Serial.print("Moisture Sensor: ");
+        Serial.println(moistureValue);
+
+        if (moistureValue == LOW)
+        {
+          Serial.println("RESULT: WET WASTE");
+          moveServo(WET_ANGLE);
+        }
+        else
+        {
+          Serial.println("RESULT: DRY WASTE");
+          moveServo(DRY_ANGLE);
+        }
+
+        sortingStarted = true;
+        sortingCompleted = true;
+      }
+    }
+    else if (distance > DETECTION_DISTANCE || distance < 0)
+    {
+      if (objectDetected &&
+          currentTime - lastObjectSeen >= OBJECT_CLEAR_TIME)
+      {
+        objectDetected = false;
+        sortingStarted = false;
+        sortingCompleted = false;
+
+        moveServo(IDLE_ANGLE);
+
+        Serial.println("System Ready - Waiting for Waste");
+      }
+    }
+  }
+}
